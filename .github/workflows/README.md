@@ -1,0 +1,1 @@
+CI runs the Java 21 Gradle test suite and uploads the HTML test report. Add protected-branch rules and a deployment workflow after configuring AWS OIDC roles and a container registry. Never put long-lived AWS credentials in repository secrets.
