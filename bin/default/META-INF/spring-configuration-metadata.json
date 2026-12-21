@@ -1,0 +1,38 @@
+{
+  "groups": [
+    {
+      "name": "engine",
+      "type": "dev.durableflow.service.EngineProperties",
+      "sourceType": "dev.durableflow.service.EngineProperties"
+    }
+  ],
+  "properties": [
+    {
+      "name": "engine.events-topic",
+      "type": "java.lang.String",
+      "sourceType": "dev.durableflow.service.EngineProperties"
+    },
+    {
+      "name": "engine.heartbeat-delay-ms",
+      "type": "java.lang.Long",
+      "sourceType": "dev.durableflow.service.EngineProperties",
+      "defaultValue": 0
+    },
+    {
+      "name": "engine.outbox-poll-delay-ms",
+      "type": "java.lang.Long",
+      "sourceType": "dev.durableflow.service.EngineProperties",
+      "defaultValue": 0
+    },
+    {
+      "name": "engine.poll-delay-ms",
+      "type": "java.lang.Long",
+      "sourceType": "dev.durableflow.service.EngineProperties",
+      "defaultValue": 0
+    }
+  ],
+  "hints": [],
+  "ignored": {
+    "properties": []
+  }
+}

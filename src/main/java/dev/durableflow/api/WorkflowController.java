@@ -1,6 +1,8 @@
 package dev.durableflow.api;
 
 import dev.durableflow.domain.WorkflowRequest;
+import dev.durableflow.service.DashboardResponse;
+import dev.durableflow.service.WorkflowEventResponse;
 import dev.durableflow.service.WorkflowResponse;
 import dev.durableflow.service.WorkflowService;
 import jakarta.validation.Valid;
@@ -14,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -36,5 +39,20 @@ public class WorkflowController {
     @GetMapping("/{workflowId}")
     public WorkflowResponse get(@PathVariable UUID workflowId) {
         return workflowService.get(workflowId);
+    }
+
+    @GetMapping
+    public List<WorkflowResponse> list() {
+        return workflowService.list();
+    }
+
+    @GetMapping("/{workflowId}/events")
+    public List<WorkflowEventResponse> events(@PathVariable UUID workflowId) {
+        return workflowService.events(workflowId);
+    }
+
+    @GetMapping("/dashboard")
+    public DashboardResponse dashboard() {
+        return workflowService.dashboard();
     }
 }

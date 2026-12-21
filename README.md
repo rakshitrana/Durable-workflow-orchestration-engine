@@ -63,3 +63,13 @@ Use only measurements you have actually collected. A defensible draft after the 
 > Built a Java 21/Spring Boot durable workflow engine with PostgreSQL-backed progress, idempotency keys, capped retries, reverse-order saga compensation, and a transactional outbox to Kafka; used lease-based recovery to reclaim work after worker crashes.
 
 Add throughput, p99 latency, node count, chaos-test results, AWS deployment details, and coverage only after you run and publish repeatable measurements. This starter is not yet a benchmarked, chaos-tested, or production AWS deployment.
+
+## Console and API documentation
+
+Once the application is running, open:
+
+- `http://localhost:8080/` for the workflow dashboard
+- `http://localhost:8080/swagger-ui.html` for interactive Swagger API documentation
+- `http://localhost:8080/v3/api-docs` for the OpenAPI JSON document
+
+The dashboard automatically refreshes workflow and outbox state every three seconds.
