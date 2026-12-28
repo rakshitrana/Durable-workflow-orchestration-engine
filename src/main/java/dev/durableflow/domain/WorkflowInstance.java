@@ -11,6 +11,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+import tools.jackson.databind.JsonNode;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -29,15 +30,15 @@ public class WorkflowInstance {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "definition", nullable = false, columnDefinition = "jsonb")
-    public String definitionJson;
+    public JsonNode definitionJson;
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "context", nullable = false, columnDefinition = "jsonb")
-    public String contextJson;
+    public JsonNode contextJson;
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "completed_steps", nullable = false, columnDefinition = "jsonb")
-    public String completedStepsJson;
+    public JsonNode completedStepsJson;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)

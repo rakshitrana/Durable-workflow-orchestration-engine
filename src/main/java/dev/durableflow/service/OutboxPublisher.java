@@ -31,7 +31,7 @@ public class OutboxPublisher {
     @Scheduled(fixedDelayString = "${engine.outbox-poll-delay-ms:1000}")
     public void publishPending() {
         for (WorkflowEvent event : outboxRepository.findTop100ByPublishedAtIsNullOrderByCreatedAtAsc()) {
-            kafkaTemplate.send(topic, event.workflowId.toString(), event.payload)
+            kafkaTemplate.send(topic, event.workflowId.toString(), event.payload.toString())
                     .whenComplete((result, error) -> {
                         if (error != null) {
                             logger.warn("Outbox event {} will be retried", event.id, error);

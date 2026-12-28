@@ -86,41 +86,6 @@ public class WorkflowService {
         return response(workflow);
     }
 
-    @Transactional(readOnly = true)
-    public List<WorkflowResponse> list() {
-        return workflowRepository.findAllByOrderByCreatedAtDesc().stream()
-                .map(workflow -> response(workflow))
-                .toList();
-    }
-
-    @Transactional(readOnly = true)
-    public List<WorkflowEventResponse> events(UUID id) {
-        if (!workflowRepository.existsById(id)) {
-            throw new EntityNotFoundException("Workflow not found: " + id);
-        }
-        return outboxRepository.findByWorkflowIdOrderByCreatedAtAsc(id).stream()
-                .map(WorkflowEventResponse::from)
-                .toList();
-    }
-
-    @Transactional(readOnly = true)
-    public DashboardResponse dashboard() {
-        List<WorkflowInstance> workflows = workflowRepository.findAllByOrderByCreatedAtDesc();
-        Map<WorkflowState, Long> counts = workflows.stream()
-                .collect(java.util.stream.Collectors.groupingBy(workflow -> workflow.state, java.util.stream.Collectors.counting()));
-        long publishedEvents = workflows.stream()
-                .map(workflow -> outboxRepository.findByWorkflowIdOrderByCreatedAtAsc(workflow.id))
-                .flatMap(List::stream)
-                .filter(event -> event.publishedAt != null)
-                .count();
-        long pendingEvents = workflows.stream()
-                .map(workflow -> outboxRepository.findByWorkflowIdOrderByCreatedAtAsc(workflow.id))
-                .flatMap(List::stream)
-                .filter(event -> event.publishedAt == null)
-                .count();
-        return new DashboardResponse(workflows.size(), counts, publishedEvents, pendingEvents);
-    }
-
     @Transactional
     public Optional<Claim> claimNext() {
         Instant now = Instant.now();
@@ -263,17 +228,17 @@ public class WorkflowService {
         return message.length() <= 2000 ? message : message.substring(0, 2000);
     }
 
-    private String writeJson(Object value) {
+    private tools.jackson.databind.JsonNode writeJson(Object value) {
         try {
-            return objectMapper.writeValueAsString(value);
+            return objectMapper.valueToTree(value);
         } catch (JacksonException exception) {
             throw new IllegalStateException("Could not serialize workflow state", exception);
         }
     }
 
-    private <T> T readJson(String value, TypeReference<T> type) {
+    private <T> T readJson(tools.jackson.databind.JsonNode value, TypeReference<T> type) {
         try {
-            return objectMapper.readValue(value, type);
+            return objectMapper.treeToValue(value, type);
         } catch (JacksonException exception) {
             throw new IllegalStateException("Could not read persisted workflow state", exception);
         }

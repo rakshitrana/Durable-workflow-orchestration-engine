@@ -6,6 +6,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+import tools.jackson.databind.JsonNode;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -22,9 +23,9 @@ public class WorkflowEvent {
     @Column(name = "event_type", nullable = false, length = 100)
     public String eventType;
 
-    @Column(nullable = false, columnDefinition = "jsonb")
     @JdbcTypeCode(SqlTypes.JSON)
-    public String payload;
+    @Column(nullable = false, columnDefinition = "jsonb")
+    public JsonNode payload;
 
     @Column(name = "created_at", nullable = false)
     public Instant createdAt;

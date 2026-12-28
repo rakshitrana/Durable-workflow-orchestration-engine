@@ -36,6 +36,4 @@ public interface WorkflowRepository extends JpaRepository<WorkflowInstance, UUID
             @Param("runningState") WorkflowState runningState,
             @Param("now") Instant now,
             Pageable pageable);
-
-    List<WorkflowInstance> findAllByOrderByCreatedAtDesc();
 }

@@ -18,6 +18,4 @@ public interface OutboxRepository extends JpaRepository<WorkflowEvent, UUID> {
     @Modifying
     @Query("update WorkflowEvent event set event.publishedAt = :publishedAt where event.id = :id and event.publishedAt is null")
     int markPublished(@Param("id") UUID id, @Param("publishedAt") Instant publishedAt);
-
-    List<WorkflowEvent> findByWorkflowIdOrderByCreatedAtAsc(UUID workflowId);
 }
