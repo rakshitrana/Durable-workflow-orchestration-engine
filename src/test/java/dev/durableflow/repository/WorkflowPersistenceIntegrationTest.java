@@ -15,6 +15,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import tools.jackson.databind.node.JsonNodeFactory;
 
 import java.time.Instant;
 import java.util.List;
@@ -92,7 +93,8 @@ class WorkflowPersistenceIntegrationTest {
         event.id = UUID.randomUUID();
         event.workflowId = workflow.id;
         event.eventType = "WORKFLOW_ACCEPTED";
-        event.payload = "{\"eventId\":\"" + event.id + "\"}";
+        event.payload = JsonNodeFactory.instance.objectNode()
+                .put("eventId", event.id.toString());
         event.createdAt = Instant.now();
         outboxRepository.saveAndFlush(event);
 
@@ -109,9 +111,9 @@ class WorkflowPersistenceIntegrationTest {
         workflow.id = UUID.randomUUID();
         workflow.idempotencyKey = idempotencyKey;
         workflow.name = "integration-test";
-        workflow.definitionJson = "[]";
-        workflow.contextJson = "{}";
-        workflow.completedStepsJson = "[]";
+        workflow.definitionJson = JsonNodeFactory.instance.arrayNode();
+        workflow.contextJson = JsonNodeFactory.instance.objectNode();
+        workflow.completedStepsJson = JsonNodeFactory.instance.arrayNode();
         workflow.state = state;
         workflow.currentStep = 0;
         workflow.attempts = 0;

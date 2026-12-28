@@ -18,7 +18,7 @@ public record WorkflowEventResponse(
                 event.id,
                 event.workflowId,
                 event.eventType,
-                event.payload,
+                event.payload == null ? null : event.payload.toString(),
                 event.createdAt,
                 event.publishedAt);
     }
