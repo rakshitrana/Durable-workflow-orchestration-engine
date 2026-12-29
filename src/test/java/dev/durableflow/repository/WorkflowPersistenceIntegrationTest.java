@@ -106,6 +106,40 @@ class WorkflowPersistenceIntegrationTest {
         assertTrue(outboxRepository.findById(event.id).orElseThrow().publishedAt.equals(publishedAt));
     }
 
+    @Test
+    void queuedWorkflowHasNoLeaseAndCanBeClaimedAndCompleted() {
+        Instant now = Instant.now();
+        WorkflowInstance workflow = workflow("completion-test", WorkflowState.QUEUED, now);
+        workflow.requestHash = "completion-test-hash";
+        workflow.leaseToken = null;
+        workflow.leaseUntil = null;
+        workflowRepository.saveAndFlush(workflow);
+
+        entityManager.clear();
+        WorkflowInstance created = workflowRepository.findById(workflow.id).orElseThrow();
+        assertTrue(created.leaseToken == null);
+        assertTrue(created.leaseUntil == null);
+
+        UUID leaseToken = UUID.randomUUID();
+        Instant leaseUntil = now.plusSeconds(30);
+        assertEquals(1, workflowRepository.claimLeaseNative(workflow.id, leaseToken, leaseUntil, now));
+
+        entityManager.clear();
+        WorkflowInstance claimed = workflowRepository.findById(workflow.id).orElseThrow();
+        assertEquals(leaseToken, claimed.leaseToken);
+        assertEquals(WorkflowState.RUNNING, claimed.state);
+
+        claimed.state = WorkflowState.SUCCEEDED;
+        claimed.currentStep = 1;
+        claimed.leaseToken = null;
+        claimed.leaseUntil = null;
+        workflowRepository.saveAndFlush(claimed);
+
+        entityManager.clear();
+        assertEquals(WorkflowState.SUCCEEDED,
+                workflowRepository.findById(workflow.id).orElseThrow().state);
+    }
+
     private WorkflowInstance workflow(String idempotencyKey, WorkflowState state, Instant createdAt) {
         WorkflowInstance workflow = new WorkflowInstance();
         workflow.id = UUID.randomUUID();

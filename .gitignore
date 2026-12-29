@@ -3,4 +3,5 @@ build/
 .idea/
 *.iml
 .DS_Store
-load-tests/results/bin/
+bin/
+load-tests/results/

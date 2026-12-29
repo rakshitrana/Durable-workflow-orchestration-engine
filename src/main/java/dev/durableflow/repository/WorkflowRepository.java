@@ -42,7 +42,7 @@ public interface WorkflowRepository extends JpaRepository<WorkflowInstance, UUID
             select * from workflow_instances
             where (
                 (state in ('QUEUED', 'RETRY_WAIT') and (next_attempt_at is null or next_attempt_at <= :now))
-                or (state = 'COMPENSATING' and (lease_until is null or lease_until <= :now))
+                or (state = 'COMPENSATING' and (next_attempt_at is null or next_attempt_at <= :now) and (lease_until is null or lease_until <= :now))
                 or (state = 'RUNNING' and lease_until <= :now)
             )
             order by created_at asc
@@ -58,6 +58,7 @@ public interface WorkflowRepository extends JpaRepository<WorkflowInstance, UUID
                 lease_token = :leaseToken,
                 lease_until = :leaseUntil,
                 lease_version = lease_version + 1,
+                version = version + 1,
                 attempts = case
                     when state = 'RETRY_WAIT' then attempts
                     else attempts
