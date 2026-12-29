@@ -56,10 +56,5 @@ Unit tests cover retry scheduling and the sample handler. Expand coverage with P
 
 See [deploy/aws/README.md](deploy/aws/README.md) for the ECS, RDS, MSK, ElastiCache, and CloudWatch deployment plan and production checklist. No cloud resources or benchmark/coverage claims are provisioned by this repository.
 
-## CV wording
-
-Use only measurements you have actually collected. A defensible draft after the corresponding work is complete:
-
-> Built a Java 21/Spring Boot durable workflow engine with PostgreSQL-backed progress, idempotency keys, capped retries, reverse-order saga compensation, and a transactional outbox to Kafka; used lease-based recovery to reclaim work after worker crashes.
 
 Add throughput, p99 latency, node count, chaos-test results, AWS deployment details, and coverage only after you run and publish repeatable measurements. This starter is not yet a benchmarked, chaos-tested, or production AWS deployment.
