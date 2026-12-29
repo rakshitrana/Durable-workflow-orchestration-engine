@@ -189,69 +189,10 @@ public class WorkflowService {
             Map<String, Object> result = handlerRegistry.require(compensation.type()).execute(
                     compensation.input(), context,
                     workflow.id + ":" + completedStep.step().name() + ":compensate");
-            commitCompensationSuccess(claim, context, result);
+            workflowCommitService.commitCompensationSuccess(claim, context);
         } catch (Exception exception) {
             workflowCommitService.commitCompensationFailure(claim, exception);
         }
-    }
-
-    private void commitCompensationSuccess(Claim claim, Map<String, Object> context, Map<String, Object> result) {
-        WorkflowInstance workflow = workflowRepository.findById(claim.workflowId())
-                .orElseThrow(() -> new EntityNotFoundException("Workflow not found: " + claim.workflowId()));
-        if (!claim.leaseToken().equals(workflow.leaseToken)
-                || claim.leaseVersion() != workflow.leaseVersion) {
-            return;
-        }
-        workflow.compensationAttempts = 0;
-        workflow.lastError = null;
-        workflow.contextJson = writeJson(context);
-        workflow.compensationIndex--;
-        clearLease(workflow);
-        if (workflow.compensationIndex < 0) {
-            finishCompensation(workflow);
-        } else {
-            workflow.state = WorkflowState.COMPENSATING;
-            addEvent(workflow, "COMPENSATION_STEP_FINISHED");
-        }
-    }
-
-    @Transactional
-    protected void commitCompensationFailure(Claim claim, Exception exception) {
-        WorkflowInstance workflow = workflowRepository.findById(claim.workflowId())
-                .orElseThrow(() -> new EntityNotFoundException("Workflow not found: " + claim.workflowId()));
-        if (!claim.leaseToken().equals(workflow.leaseToken)
-                || claim.leaseVersion() != workflow.leaseVersion) {
-            return;
-        }
-        workflow.compensationAttempts++;
-        workflow.lastError = errorMessage(exception);
-        clearLease(workflow);
-        if (workflow.compensationAttempts < 5) {
-            Duration backoff = RetryPolicy.backoff(500L, workflow.compensationAttempts);
-            workflow.nextAttemptAt = Instant.now().plus(backoff);
-            workflow.state = WorkflowState.COMPENSATING;
-            addEvent(workflow, "COMPENSATION_RETRY_SCHEDULED");
-        } else {
-            workflow.compensationFailed = true;
-            finishCompensation(workflow);
-        }
-    }
-
-    @Transactional
-    protected void commitCompensationFinished(Claim claim) {
-        WorkflowInstance workflow = workflowRepository.findById(claim.workflowId())
-                .orElseThrow(() -> new EntityNotFoundException("Workflow not found: " + claim.workflowId()));
-        if (!claim.leaseToken().equals(workflow.leaseToken)
-                || claim.leaseVersion() != workflow.leaseVersion) {
-            return;
-        }
-        finishCompensation(workflow);
-    }
-
-    private void finishCompensation(WorkflowInstance workflow) {
-        workflow.state = workflow.compensationFailed ? WorkflowState.COMPENSATION_FAILED : WorkflowState.FAILED;
-        clearLease(workflow);
-        addEvent(workflow, workflow.compensationFailed ? "COMPENSATION_FAILED" : "WORKFLOW_FAILED");
     }
 
     private void addEvent(WorkflowInstance workflow, String eventType) {
@@ -302,10 +243,7 @@ public class WorkflowService {
 
     private String requestHash(WorkflowRequest request) {
         try {
-            Map<String, Object> canonical = new TreeMap<>();
-            canonical.put("name", request.name());
-            canonical.put("steps", canonicalize(request.steps()));
-            canonical.put("context", canonicalize(request.context()));
+            Object canonical = canonicalize(objectMapper.convertValue(request, Object.class));
             byte[] canonicalBytes = objectMapper.writeValueAsBytes(canonical);
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(canonicalBytes);
             return HexFormat.of().formatHex(digest);

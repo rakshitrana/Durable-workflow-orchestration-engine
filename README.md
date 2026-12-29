@@ -34,12 +34,13 @@ The response includes the workflow UUID. Poll `GET /api/workflows/{workflowId}` 
 ## Semantics and limitations
 
 - Workflow progress and outbox insertion commit together in PostgreSQL. Kafka outages leave events pending for retry.
-- Workflow execution is at-least-once across worker crashes. A crash after a downstream side effect but before its result is persisted can invoke the handler again; exactly-once behavior requires idempotent downstream operations or a shared transactional boundary.
-- Retries use capped exponential backoff; exhausted workflows compensate completed steps in reverse order. A compensation error is recorded and ends in `COMPENSATION_FAILED`.
-- Workers lease each workflow for 30 seconds. The current starter executes one step synchronously and does not heartbeat or renew a lease during a long-running handler; keep handlers short or extend this design before running long tasks.
+- Workflow execution is at-least-once across worker crashes. A crash after a downstream side effect but before its result is persisted can invoke the handler again; exactly-once external behavior requires downstream idempotency or a shared transactional boundary.
+- Retries use capped exponential backoff. Exhausted workflows compensate completed steps in reverse order; compensation failures are retried before reaching `COMPENSATION_FAILED`.
+- Workers lease each workflow for 30 seconds. Long-running handlers need lease renewal before production use.
 - Kafka lifecycle events are at-least-once. Consumers should deduplicate using `eventId`.
-- Redis is used for worker heartbeat/visibility, not correctness or locking. PostgreSQL row locks and leases coordinate workers.
-- The example Compose Kafka cluster is single-node and only suitable for local development.
+- Redis is used for worker heartbeat/visibility, not correctness or locking. PostgreSQL leases coordinate workers.
+- The fake payment, inventory, shipment, and notification handlers are demonstrations and do not yet persist external-operation status or unique idempotency records.
+- Worker crash and broker chaos tests are not yet completed. The local Compose Kafka cluster is single-node and only suitable for development.
 
 ## Tests and build
 
@@ -51,6 +52,17 @@ docker build -t durable-workflow-engine:local .
 ```
 
 Unit tests cover retry scheduling and the sample handler. Expand coverage with PostgreSQL/Testcontainers tests for idempotent creation, concurrent claims, recovery after lease expiry, outbox restart behavior, and compensation failure before making reliability claims.
+
+## Real order handlers
+
+Version 1 includes fake in-process order handlers:
+
+- `reserve_inventory` / `release_inventory`
+- `charge_payment` / `refund_payment`
+- `schedule_shipment` / `cancel_shipment`
+- `send_notification`, treated as the final step
+
+These handlers demonstrate a saga, but their external-operation idempotency and status records are still a roadmap item. They must not be described as real payment or inventory integrations.
 
 ## AWS
 
