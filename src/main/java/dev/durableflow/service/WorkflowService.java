@@ -12,13 +12,14 @@ import dev.durableflow.domain.WorkflowState;
 import dev.durableflow.repository.OutboxRepository;
 import dev.durableflow.repository.WorkflowRepository;
 import jakarta.persistence.EntityNotFoundException;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -51,8 +52,12 @@ public class WorkflowService {
         if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 200) {
             throw new IllegalArgumentException("Idempotency-Key must contain 1 to 200 characters");
         }
+        String requestHash = requestHash(request);
         Optional<WorkflowInstance> existing = workflowRepository.findByIdempotencyKey(idempotencyKey);
         if (existing.isPresent()) {
+            if (!requestHash.equals(existing.get().requestHash)) {
+                throw new IdempotencyConflictException(idempotencyKey);
+            }
             return response(existing.get());
         }
         request.steps().forEach(step -> {
@@ -74,6 +79,11 @@ public class WorkflowService {
         workflow.attempts = 0;
         workflow.compensationIndex = -1;
         workflow.compensationFailed = false;
+        workflow.leaseToken = UUID.randomUUID();
+        workflow.leaseUntil = Instant.now().plusSeconds(30);
+        workflow.requestHash = requestHash;
+        workflow.leaseVersion = 0;
+        workflow.compensationAttempts = 0;
         workflowRepository.saveAndFlush(workflow);
         addEvent(workflow, "WORKFLOW_ACCEPTED");
         return response(workflow);
@@ -89,62 +99,82 @@ public class WorkflowService {
     @Transactional
     public Optional<Claim> claimNext() {
         Instant now = Instant.now();
-        List<WorkflowInstance> candidates = workflowRepository.findClaimable(
-                List.of(WorkflowState.QUEUED, WorkflowState.RETRY_WAIT),
-                WorkflowState.COMPENSATING,
-                WorkflowState.RUNNING,
-                now,
-                PageRequest.of(0, 1));
+        List<WorkflowInstance> candidates = workflowRepository.findClaimableNative(now);
         if (candidates.isEmpty()) {
             return Optional.empty();
         }
         WorkflowInstance workflow = candidates.get(0);
-        if (workflow.state != WorkflowState.COMPENSATING) {
-            workflow.state = WorkflowState.RUNNING;
+        UUID leaseToken = UUID.randomUUID();
+        Instant leaseUntil = now.plusSeconds(30);
+        int claimed = workflowRepository.claimLeaseNative(workflow.id, leaseToken, leaseUntil, now);
+        if (claimed != 1) {
+            return Optional.empty();
         }
-        workflow.leaseToken = UUID.randomUUID();
-        workflow.leaseUntil = now.plusSeconds(30);
-        return Optional.of(new Claim(workflow.id, workflow.leaseToken));
+        return Optional.of(new Claim(workflow.id, leaseToken, workflow.leaseVersion + 1));
     }
 
     @Transactional
     public void executeClaim(Claim claim) {
         WorkflowInstance workflow = workflowRepository.findById(claim.workflowId())
                 .orElseThrow(() -> new EntityNotFoundException("Workflow not found: " + claim.workflowId()));
-        if (!claim.leaseToken().equals(workflow.leaseToken)) {
+        if (!claim.leaseToken().equals(workflow.leaseToken)
+                || claim.leaseVersion() != workflow.leaseVersion) {
             return;
         }
         if (workflow.state == WorkflowState.COMPENSATING) {
-            executeCompensation(workflow);
+            executeCompensation(claim, workflow);
         } else if (workflow.state == WorkflowState.RUNNING) {
-            executeStep(workflow);
+            executeStep(claim, workflow);
         }
     }
 
-    private void executeStep(WorkflowInstance workflow) {
+    private void executeStep(Claim claim, WorkflowInstance workflow) {
         List<StepSpec> steps = readJson(workflow.definitionJson, STEPS_TYPE);
-        List<CompletedStep> completed = readJson(workflow.completedStepsJson, COMPLETED_TYPE);
         Map<String, Object> context = readJson(workflow.contextJson, CONTEXT_TYPE);
         StepSpec step = steps.get(workflow.currentStep);
         try {
             Map<String, Object> result = handlerRegistry.require(step.type()).execute(
                     step.input(), context, workflow.id + ":" + step.name());
-            completed.add(new CompletedStep(step, result));
-            workflow.currentStep++;
-            workflow.attempts = 0;
-            workflow.contextJson = writeJson(context);
-            workflow.completedStepsJson = writeJson(completed);
-            clearLease(workflow);
-            if (workflow.currentStep == steps.size()) {
-                workflow.state = WorkflowState.SUCCEEDED;
-                addEvent(workflow, "WORKFLOW_SUCCEEDED");
-            } else {
-                workflow.state = WorkflowState.QUEUED;
-                addEvent(workflow, "STEP_SUCCEEDED");
-            }
+            commitStepSuccess(claim, step, context, result);
         } catch (Exception exception) {
-            handleStepFailure(workflow, step, completed, exception);
+            commitStepFailure(claim, step, exception);
         }
+    }
+
+    @Transactional
+    protected void commitStepSuccess(Claim claim, StepSpec step, Map<String, Object> context, Map<String, Object> result) {
+        WorkflowInstance workflow = workflowRepository.findById(claim.workflowId())
+                .orElseThrow(() -> new EntityNotFoundException("Workflow not found: " + claim.workflowId()));
+        if (!claim.leaseToken().equals(workflow.leaseToken)
+                || claim.leaseVersion() != workflow.leaseVersion) {
+            return;
+        }
+        List<CompletedStep> completed = readJson(workflow.completedStepsJson, COMPLETED_TYPE);
+        completed.add(new CompletedStep(step, result));
+        workflow.currentStep++;
+        workflow.attempts = 0;
+        workflow.contextJson = writeJson(context);
+        workflow.completedStepsJson = writeJson(completed);
+        clearLease(workflow);
+        if (workflow.currentStep == readJson(workflow.definitionJson, STEPS_TYPE).size()) {
+            workflow.state = WorkflowState.SUCCEEDED;
+            addEvent(workflow, "WORKFLOW_SUCCEEDED");
+        } else {
+            workflow.state = WorkflowState.QUEUED;
+            addEvent(workflow, "STEP_SUCCEEDED");
+        }
+    }
+
+    @Transactional
+    protected void commitStepFailure(Claim claim, StepSpec step, Exception exception) {
+        WorkflowInstance workflow = workflowRepository.findById(claim.workflowId())
+                .orElseThrow(() -> new EntityNotFoundException("Workflow not found: " + claim.workflowId()));
+        if (!claim.leaseToken().equals(workflow.leaseToken)
+                || claim.leaseVersion() != workflow.leaseVersion) {
+            return;
+        }
+        List<CompletedStep> completed = readJson(workflow.completedStepsJson, COMPLETED_TYPE);
+        handleStepFailure(workflow, step, completed, exception);
     }
 
     private void handleStepFailure(WorkflowInstance workflow, StepSpec step, List<CompletedStep> completed, Exception exception) {
@@ -164,32 +194,81 @@ public class WorkflowService {
         addEvent(workflow, completed.isEmpty() ? "WORKFLOW_FAILED" : "COMPENSATION_STARTED");
     }
 
-    private void executeCompensation(WorkflowInstance workflow) {
+    private void executeCompensation(Claim claim, WorkflowInstance workflow) {
         List<CompletedStep> completed = readJson(workflow.completedStepsJson, COMPLETED_TYPE);
         Map<String, Object> context = readJson(workflow.contextJson, CONTEXT_TYPE);
         if (workflow.compensationIndex < 0) {
-            finishCompensation(workflow);
+            commitCompensationFinished(claim);
             return;
         }
         CompletedStep completedStep = completed.get(workflow.compensationIndex);
-        try {
-            if (completedStep.step().compensation() != null) {
-                var compensation = completedStep.step().compensation();
-                handlerRegistry.require(compensation.type()).execute(
-                        compensation.input(), context, workflow.id + ":" + completedStep.step().name() + ":compensate");
-            }
-        } catch (Exception exception) {
-            workflow.compensationFailed = true;
-            workflow.lastError = errorMessage(exception);
+        if (completedStep.step().compensation() == null) {
+            commitCompensationSuccess(claim, context, null);
+            return;
         }
+        var compensation = completedStep.step().compensation();
+        try {
+            Map<String, Object> result = handlerRegistry.require(compensation.type()).execute(
+                    compensation.input(), context,
+                    workflow.id + ":" + completedStep.step().name() + ":compensate");
+            commitCompensationSuccess(claim, context, result);
+        } catch (Exception exception) {
+            commitCompensationFailure(claim, exception);
+        }
+    }
+
+    @Transactional
+    protected void commitCompensationSuccess(Claim claim, Map<String, Object> context, Map<String, Object> result) {
+        WorkflowInstance workflow = workflowRepository.findById(claim.workflowId())
+                .orElseThrow(() -> new EntityNotFoundException("Workflow not found: " + claim.workflowId()));
+        if (!claim.leaseToken().equals(workflow.leaseToken)
+                || claim.leaseVersion() != workflow.leaseVersion) {
+            return;
+        }
+        workflow.compensationAttempts = 0;
+        workflow.lastError = null;
         workflow.contextJson = writeJson(context);
         workflow.compensationIndex--;
         clearLease(workflow);
         if (workflow.compensationIndex < 0) {
             finishCompensation(workflow);
         } else {
+            workflow.state = WorkflowState.COMPENSATING;
             addEvent(workflow, "COMPENSATION_STEP_FINISHED");
         }
+    }
+
+    @Transactional
+    protected void commitCompensationFailure(Claim claim, Exception exception) {
+        WorkflowInstance workflow = workflowRepository.findById(claim.workflowId())
+                .orElseThrow(() -> new EntityNotFoundException("Workflow not found: " + claim.workflowId()));
+        if (!claim.leaseToken().equals(workflow.leaseToken)
+                || claim.leaseVersion() != workflow.leaseVersion) {
+            return;
+        }
+        workflow.compensationAttempts++;
+        workflow.lastError = errorMessage(exception);
+        clearLease(workflow);
+        if (workflow.compensationAttempts < 5) {
+            Duration backoff = RetryPolicy.backoff(500L, workflow.compensationAttempts);
+            workflow.nextAttemptAt = Instant.now().plus(backoff);
+            workflow.state = WorkflowState.COMPENSATING;
+            addEvent(workflow, "COMPENSATION_RETRY_SCHEDULED");
+        } else {
+            workflow.compensationFailed = true;
+            finishCompensation(workflow);
+        }
+    }
+
+    @Transactional
+    protected void commitCompensationFinished(Claim claim) {
+        WorkflowInstance workflow = workflowRepository.findById(claim.workflowId())
+                .orElseThrow(() -> new EntityNotFoundException("Workflow not found: " + claim.workflowId()));
+        if (!claim.leaseToken().equals(workflow.leaseToken)
+                || claim.leaseVersion() != workflow.leaseVersion) {
+            return;
+        }
+        finishCompensation(workflow);
     }
 
     private void finishCompensation(WorkflowInstance workflow) {
@@ -244,5 +323,19 @@ public class WorkflowService {
         }
     }
 
-    public record Claim(UUID workflowId, UUID leaseToken) { }
+    private String requestHash(WorkflowRequest request) {
+        try {
+            Map<String, Object> canonical = Map.of(
+                    "name", request.name(),
+                    "steps", request.steps(),
+                    "context", request.context());
+            byte[] canonicalBytes = objectMapper.writeValueAsBytes(canonical);
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(canonicalBytes);
+            return HexFormat.of().formatHex(digest);
+        } catch (Exception exception) {
+            throw new IllegalStateException("Could not calculate workflow idempotency payload", exception);
+        }
+    }
+
+    public record Claim(UUID workflowId, UUID leaseToken, long leaseVersion) { }
 }

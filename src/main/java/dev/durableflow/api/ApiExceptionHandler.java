@@ -1,5 +1,6 @@
 package dev.durableflow.api;
 
+import dev.durableflow.service.IdempotencyConflictException;
 import jakarta.persistence.EntityNotFoundException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -24,5 +25,10 @@ public class ApiExceptionHandler {
     @ExceptionHandler(DataIntegrityViolationException.class)
     ProblemDetail conflict(DataIntegrityViolationException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "The idempotency key was already used by a concurrent request");
+    }
+
+    @ExceptionHandler(IdempotencyConflictException.class)
+    ProblemDetail conflict(IdempotencyConflictException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
     }
 }

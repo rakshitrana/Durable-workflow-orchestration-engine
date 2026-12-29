@@ -77,6 +77,15 @@ public class WorkflowInstance {
     @Version
     public long version;
 
+    @Column(name = "request_hash", nullable = false, length = 64)
+    public String requestHash;
+
+    @Column(name = "lease_version", nullable = false)
+    public long leaseVersion;
+
+    @Column(name = "compensation_attempts", nullable = false)
+    public int compensationAttempts;
+
     @PrePersist
     void onCreate() {
         createdAt = Instant.now();
